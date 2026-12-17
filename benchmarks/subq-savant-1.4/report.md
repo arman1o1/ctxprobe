@@ -6,6 +6,8 @@
 - **Overall Accuracy:** **90.0%** (18/20 passed, 0 errors)
 - **Mean TTFT:** 19.92s | **Mean Reasoning Tokens:** 190.1 | **Total Prompt Tokens:** 17,137,950 | **Est. Cost:** $1.6251
 
+> **Warning:** 2 case(s) hit `reasoning_truncated` (`completion_tokens == reasoning_tokens > 0`); increase `--max-tokens`.
+
 ## Accuracy & Latency by Context Length
 
 | Target Tier | Mean Prompt Tokens | Accuracy | Mean TTFT (s) | Mean Reasoning Tok | Mean Cache Hit |
@@ -47,12 +49,12 @@
 | `code-256k-d50` | `code_trace` | 351,289 | 0 | 50% | PASS | 6.49 | 60 | 0.03517 |
 | `cache-256k-cold` | `cache_probe` | 243,078 | 0 | 25% | PASS | 6.72 | 28 | 0.02433 |
 | `cache-256k-warm` | `cache_probe` | 243,077 | 0 | 75% | PASS | 5.72 | 26 | 0.02433 |
-| `mh-1m-d50` | `multihop` | 948,153 | 0 | 50% | FAIL | 19.05 | 1024 | 0.09533 |
+| `mh-1m-d50` | `multihop` | 948,153 | 0 | 50% | FAIL | 19.05 | 1024 (trunc) | 0.09533 |
 | `ct-1m-d50` | `contradiction` | 948,432 | 0 | 50% | PASS | 34.40 | 100 | 0.09491 |
 | `code-1m-d50` | `code_trace` | 1,371,339 | 0 | 50% | PASS | 29.37 | 79 | 0.13719 |
 | `cache-1m-cold` | `cache_probe` | 948,014 | 0 | 25% | PASS | 27.72 | 29 | 0.09482 |
 | `cache-1m-warm` | `cache_probe` | 948,013 | 947,968 | 75% | PASS | 5.88 | 45 | 0.00951 |
-| `mh-2m-d50` | `multihop` | 1,894,673 | 0 | 50% | FAIL | 32.07 | 1024 | 0.18998 |
+| `mh-2m-d50` | `multihop` | 1,894,673 | 0 | 50% | FAIL | 32.07 | 1024 (trunc) | 0.18998 |
 | `ct-2m-d50` | `contradiction` | 1,894,148 | 0 | 50% | PASS | 46.19 | 121 | 0.18949 |
 | `code-2m-d50` | `code_trace` | 2,742,255 | 0 | 50% | PASS | 84.83 | 69 | 0.27427 |
 | `cache-2m-cold` | `cache_probe` | 1,893,712 | 0 | 25% | PASS | 38.85 | 63 | 0.18941 |

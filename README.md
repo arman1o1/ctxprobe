@@ -1,5 +1,10 @@
 # ctxprobe
 
+[![CI](https://github.com/arman1o1/ctxprobe/actions/workflows/ci.yml/badge.svg)](https://github.com/arman1o1/ctxprobe/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Live Report](https://img.shields.io/badge/Live_Report-SubQ_Savant_1.4-10b981.svg)](https://arman1o1.github.io/ctxprobe/)
+
 **Zero-dependency ultra-long-context (64K → 4M tokens) LLM evaluation, degradation profiler, and implicit prefix-cache benchmark CLI.**
 
 Modern mega-context reasoning models (such as **SubQ Savant 1.4** with a 4,194,304-token window) promise whole-repository and multi-million-token reasoning, yet most long-context benchmarks either stop at 32K–128K or require heavy GPU stacks (Ray, vLLM, embedding servers). `ctxprobe` is a pure-Python stdlib CLI and library that stress-tests any OpenAI-compatible endpoint from **64K to 4M tokens** on CPU, measuring:
@@ -16,7 +21,7 @@ Modern mega-context reasoning models (such as **SubQ Savant 1.4** with a 4,194,3
 
 ## Empirical Baseline: SubQ Savant 1.4 (Live 17.1M-Token Sweep)
 
-Recorded live against `https://api.subq.ai/v1` (`subq-savant-1.4`, `reasoning_effort=low`, `max_tokens=1024`) on December 14, 2026. The sanitized replay cassette and full reports are included in [`benchmarks/subq-savant-1.4/`](benchmarks/subq-savant-1.4/).
+Recorded live against `https://api.subq.ai/v1` (`subq-savant-1.4`, `reasoning_effort=low`, `max_tokens=1024`) on December 14, 2026. View the [live interactive HTML dashboard](https://arman1o1.github.io/ctxprobe/) or inspect the sanitized replay cassette and reports in [`benchmarks/subq-savant-1.4/`](benchmarks/subq-savant-1.4/).
 
 | Target Tier | Mean Prompt Tokens | Accuracy | Mean TTFT (s) | Mean Reasoning Tok | Best Cache Hit |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -27,7 +32,7 @@ Recorded live against `https://api.subq.ai/v1` (`subq-savant-1.4`, `reasoning_ef
 
 **Key empirical findings from the sweep:**
 1. **Cross-file code tracing & contradiction detection hit 100% up to 2.74M real tokens** (`code-2m-d50` resolved a 3-file override chain across 2,742,255 tokens with 69 reasoning tokens; a standalone `multihop` probe at **3,312,923 tokens** also passed).
-2. **Reasoning-token budget exhaustion causes silent empty responses:** Both 1M and 2M `multihop` failures (`mh-1m-d50`, `mh-2m-d50`) spent all `1024` tokens on encrypted reasoning (`reasoning_tokens=1024`) and emitted empty content. Always set `--max-tokens 4096` (or higher) for multi-hop reasoning at 1M+ context.
+2. **Reasoning-token budget exhaustion causes silent empty responses:** Both 1M and 2M `multihop` failures (`mh-1m-d50`, `mh-2m-d50`) spent all `1024` tokens on encrypted reasoning (`reasoning_tokens=1024`) and emitted empty content. `ctxprobe` defaults to `--max-tokens 4096` and flags `completion_tokens == reasoning_tokens > 0` with a `reasoning_truncated` warning across stderr, Markdown, and HTML reports.
 3. **Implicit prefix caching delivers a 4.71x TTFT speedup & 90% cost drop when warm requests hit the same cache replica:** At 1M tokens (`cache-1m-warm`), `947,968 / 948,013` tokens hit cache, cutting TTFT from **27.72s → 5.88s** and cost from **\$0.0948 → \$0.0095**. Cold misses on other warm pairs indicate replica routing sensitivity at ultra-long lengths.
 
 ## Quickstart
@@ -46,6 +51,8 @@ uv pip install -e ".[dev]"
 
 ### 1. Reproduce the Bundled SubQ Savant 1.4 Report Offline (No API Key)
 
+The December 14, 2026 baseline cassette was recorded with unified `3.85` chars/token sizing (`code_trace` now defaults to `--code-chars-per-token 2.85` so 3.5M+ code sweeps stay inside a 4M window), so pass `--code-chars-per-token 3.85` when replaying the historical cassette:
+
 ```bash
 ctxprobe run \
   --model subq-savant-1.4 \
@@ -54,6 +61,7 @@ ctxprobe run \
   --depths 0.50 \
   --reasoning-effort low \
   --max-tokens 1024 \
+  --code-chars-per-token 3.85 \
   --replay-cassette benchmarks/subq-savant-1.4/cassette.jsonl \
   --out-html out/savant-report.html
 ```
@@ -71,11 +79,16 @@ ctxprobe run \
   --depths 0.15,0.50,0.85 \
   --reasoning-effort low \
   --max-tokens 4096 \
+  --warm-repeats 3 \
+  --concurrency 4 \
   --record-cassette runs/savant.jsonl \
   --out-json runs/report.json \
   --out-md runs/report.md \
   --out-html runs/report.html
 ```
+
+- `--warm-repeats 3` runs multiple warm calls per `cache_probe` tier sequentially to separate load-balancer replica misses from genuine KV-cache eviction.
+- `--concurrency 4` parallelizes non-cache probes (`multihop`, `contradiction`, `code_trace`) while keeping `cache_probe` pairs sequential so cold/warm TTFT measurements remain uncontended.
 
 Preview token budgets without making API calls:
 

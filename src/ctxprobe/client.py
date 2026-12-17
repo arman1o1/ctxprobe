@@ -7,11 +7,13 @@ import http.client
 import json
 import os
 import random
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,6 +35,7 @@ from ctxprobe.scoring import score_probe, summarize_results
 
 DEFAULT_BASE_URL = "https://api.subq.ai/v1"
 DEFAULT_MODEL = "subq-savant-1.4"
+DEFAULT_MAX_TOKENS = 4096
 RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504, 529}
 
 
@@ -68,6 +71,7 @@ class CassetteStore:
 
     def __init__(self, path: Path, *, must_exist: bool = False) -> None:
         self.path = path
+        self._lock = threading.Lock()
         self._entries: dict[str, dict[str, Any]] = {}
         try:
             exists = path.exists()
@@ -118,7 +122,8 @@ class CassetteStore:
             raise ValidationError(f"cassette[{line_no}].finish_reason must be a string or null.")
 
     def get(self, fingerprint: str) -> RawCompletion | None:
-        rec = self._entries.get(fingerprint)
+        with self._lock:
+            rec = self._entries.get(fingerprint)
         if not rec:
             return None
         return RawCompletion(
@@ -143,7 +148,6 @@ class CassetteStore:
         total_latency_s = validate_finite_float(
             completion.total_latency_s, "completion.total_latency_s", min_value=0.0
         )
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         entry = {
             "fingerprint": fingerprint,
             "case_id": case_id,
@@ -156,16 +160,18 @@ class CassetteStore:
             "total_latency_s": round(total_latency_s, 4),
             "finish_reason": completion.finish_reason,
         }
-        self._entries[fingerprint] = entry
-        needs_leading_newline = False
-        if self.path.exists() and self.path.stat().st_size > 0:
-            with self.path.open("rb") as rb:
-                rb.seek(-1, os.SEEK_END)
-                needs_leading_newline = rb.read(1) != b"\n"
-        with self.path.open("a", encoding="utf-8", newline="\n") as fh:
-            if needs_leading_newline:
-                fh.write("\n")
-            fh.write(json.dumps(entry, allow_nan=False) + "\n")
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._entries[fingerprint] = entry
+            needs_leading_newline = False
+            if self.path.exists() and self.path.stat().st_size > 0:
+                with self.path.open("rb") as rb:
+                    rb.seek(-1, os.SEEK_END)
+                    needs_leading_newline = rb.read(1) != b"\n"
+            with self.path.open("a", encoding="utf-8", newline="\n") as fh:
+                if needs_leading_newline:
+                    fh.write("\n")
+                fh.write(json.dumps(entry, allow_nan=False) + "\n")
 
 
 class OpenAICompatClient:
@@ -200,7 +206,7 @@ class OpenAICompatClient:
         model: str,
         system_prompt: str,
         user_prompt: str,
-        max_tokens: int = 1024,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
         reasoning_effort: str | None = "low",
         temperature: float | None = None,
     ) -> RawCompletion:
@@ -385,6 +391,9 @@ def build_metrics(raw: RawCompletion, pricing: PricingConfig) -> ProbeMetrics:
     reasoning_ratio = (
         round(raw.reasoning_tokens / raw.completion_tokens, 4) if raw.completion_tokens > 0 else 0.0
     )
+    reasoning_truncated = (
+        raw.completion_tokens > 0 and raw.completion_tokens == raw.reasoning_tokens
+    )
     cost = pricing.estimate_cost(raw.prompt_tokens, raw.cached_tokens, raw.completion_tokens)
     return ProbeMetrics(
         prompt_tokens=raw.prompt_tokens,
@@ -397,6 +406,87 @@ def build_metrics(raw: RawCompletion, pricing: PricingConfig) -> ProbeMetrics:
         cache_hit_ratio=min(1.0, max(0.0, cache_ratio)),
         reasoning_ratio=min(1.0, max(0.0, reasoning_ratio)),
         estimated_cost_usd=cost,
+        reasoning_truncated=reasoning_truncated,
+    )
+
+
+def _execute_single_case(
+    case: ProbeCase,
+    *,
+    model: str,
+    client: OpenAICompatClient | None,
+    pricing_cfg: PricingConfig,
+    reasoning_effort: str | None,
+    max_tokens: int,
+    recorder: CassetteStore | None,
+    replayer: CassetteStore | None,
+) -> ProbeResult:
+    fp = prompt_fingerprint(case.system_prompt, case.user_prompt, model, reasoning_effort)
+    raw: RawCompletion | None = None
+    err_msg: str | None = None
+
+    try:
+        if replayer is not None:
+            raw = replayer.get(fp)
+            if raw is None:
+                raise CtxProbeError(f"Cassette miss for {case.case_id} (fp={fp}).")
+        else:
+            if client is None:
+                raise CtxProbeError("Live client is required when replay_cassette is not set.")
+            raw = client.complete(
+                model=model,
+                system_prompt=case.system_prompt,
+                user_prompt=case.user_prompt,
+                max_tokens=max_tokens,
+                reasoning_effort=reasoning_effort,
+            )
+            if recorder is not None:
+                recorder.record(fp, case.case_id, raw)
+    except Exception as exc:  # noqa: BLE001
+        err_msg = str(exc) or type(exc).__name__
+
+    if raw is not None and err_msg is None:
+        passed, score, explanation = score_probe(case, raw.content)
+        metrics = build_metrics(raw, pricing_cfg)
+        if metrics.reasoning_truncated:
+            warn = (
+                f"WARNING [reasoning_truncated]: all {metrics.completion_tokens} completion "
+                "tokens spent on reasoning; increase --max-tokens."
+            )
+            explanation = f"{warn} {explanation}" if explanation else warn
+        return ProbeResult(
+            case_id=case.case_id,
+            task=case.task,
+            target_tokens=case.target_tokens,
+            depth_pct=case.depth_pct,
+            cache_pass=case.cache_pass,
+            pair_id=case.pair_id,
+            passed=passed,
+            score=score,
+            prediction=raw.content.strip(),
+            expected=case.expected,
+            explanation=explanation,
+            metrics=metrics,
+            error=None,
+            metadata=case.metadata,
+        )
+
+    empty_metrics = ProbeMetrics(0, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    return ProbeResult(
+        case_id=case.case_id,
+        task=case.task,
+        target_tokens=case.target_tokens,
+        depth_pct=case.depth_pct,
+        cache_pass=case.cache_pass,
+        pair_id=case.pair_id,
+        passed=False,
+        score=0.0,
+        prediction="",
+        expected=case.expected,
+        explanation="Request failed.",
+        metrics=empty_metrics,
+        error=err_msg,
+        metadata=case.metadata,
     )
 
 
@@ -408,85 +498,83 @@ def run_sweep(
     client: OpenAICompatClient | None = None,
     pricing: PricingConfig | None = None,
     reasoning_effort: str | None = "low",
-    max_tokens: int = 1024,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
+    concurrency: int = 1,
     record_cassette: Path | None = None,
     replay_cassette: Path | None = None,
     on_result: Callable[[int, int, ProbeResult], None] | None = None,
 ) -> SweepReport:
     """Execute a sweep of ProbeCases against a live client or offline VCR cassette."""
+    validate_int(concurrency, "concurrency", min_value=1)
     pricing_cfg = pricing or PricingConfig()
     recorder = CassetteStore(record_cassette) if record_cassette else None
     replayer = CassetteStore(replay_cassette, must_exist=True) if replay_cassette else None
 
-    results: list[ProbeResult] = []
     total = len(cases)
-
-    for idx, case in enumerate(cases, start=1):
-        fp = prompt_fingerprint(case.system_prompt, case.user_prompt, model, reasoning_effort)
-        raw: RawCompletion | None = None
-        err_msg: str | None = None
-
-        try:
-            if replayer is not None:
-                raw = replayer.get(fp)
-                if raw is None:
-                    raise CtxProbeError(f"Cassette miss for {case.case_id} (fp={fp}).")
-            else:
-                if client is None:
-                    raise CtxProbeError("Live client is required when replay_cassette is not set.")
-                raw = client.complete(
-                    model=model,
-                    system_prompt=case.system_prompt,
-                    user_prompt=case.user_prompt,
-                    max_tokens=max_tokens,
-                    reasoning_effort=reasoning_effort,
-                )
-                if recorder is not None:
-                    recorder.record(fp, case.case_id, raw)
-        except Exception as exc:  # noqa: BLE001
-            err_msg = str(exc) or type(exc).__name__
-
-        if raw is not None and err_msg is None:
-            passed, score, explanation = score_probe(case, raw.content)
-            metrics = build_metrics(raw, pricing_cfg)
-            result = ProbeResult(
-                case_id=case.case_id,
-                task=case.task,
-                target_tokens=case.target_tokens,
-                depth_pct=case.depth_pct,
-                cache_pass=case.cache_pass,
-                pair_id=case.pair_id,
-                passed=passed,
-                score=score,
-                prediction=raw.content.strip(),
-                expected=case.expected,
-                explanation=explanation,
-                metrics=metrics,
-                error=None,
-                metadata=case.metadata,
+    if concurrency == 1:
+        results: list[ProbeResult] = []
+        for idx, case in enumerate(cases, start=1):
+            result = _execute_single_case(
+                case,
+                model=model,
+                client=client,
+                pricing_cfg=pricing_cfg,
+                reasoning_effort=reasoning_effort,
+                max_tokens=max_tokens,
+                recorder=recorder,
+                replayer=replayer,
             )
-        else:
-            empty_metrics = ProbeMetrics(0, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-            result = ProbeResult(
-                case_id=case.case_id,
-                task=case.task,
-                target_tokens=case.target_tokens,
-                depth_pct=case.depth_pct,
-                cache_pass=case.cache_pass,
-                pair_id=case.pair_id,
-                passed=False,
-                score=0.0,
-                prediction="",
-                expected=case.expected,
-                explanation="Request failed.",
-                metrics=empty_metrics,
-                error=err_msg,
-                metadata=case.metadata,
-            )
+            results.append(result)
+            if on_result is not None:
+                on_result(idx, total, result)
+    else:
+        non_cache = [(i, c) for i, c in enumerate(cases) if c.task != "cache_probe"]
+        cache_cases = [(i, c) for i, c in enumerate(cases) if c.task == "cache_probe"]
+        results_by_idx: dict[int, ProbeResult] = {}
+        completed = 0
 
-        results.append(result)
-        if on_result is not None:
-            on_result(idx, total, result)
+        if non_cache:
+            with ThreadPoolExecutor(max_workers=min(concurrency, len(non_cache))) as pool:
+                future_to_idx = {
+                    pool.submit(
+                        _execute_single_case,
+                        case,
+                        model=model,
+                        client=client,
+                        pricing_cfg=pricing_cfg,
+                        reasoning_effort=reasoning_effort,
+                        max_tokens=max_tokens,
+                        recorder=recorder,
+                        replayer=replayer,
+                    ): i
+                    for i, case in non_cache
+                }
+                for fut in as_completed(future_to_idx):
+                    idx = future_to_idx[fut]
+                    res = fut.result()
+                    results_by_idx[idx] = res
+                    completed += 1
+                    if on_result is not None:
+                        on_result(completed, total, res)
+
+        # Run cache_probe pairs strictly sequentially so cold precedes warm without contention.
+        for idx, case in cache_cases:
+            res = _execute_single_case(
+                case,
+                model=model,
+                client=client,
+                pricing_cfg=pricing_cfg,
+                reasoning_effort=reasoning_effort,
+                max_tokens=max_tokens,
+                recorder=recorder,
+                replayer=replayer,
+            )
+            results_by_idx[idx] = res
+            completed += 1
+            if on_result is not None:
+                on_result(completed, total, res)
+
+        results = [results_by_idx[i] for i in range(total)]
 
     summary = summarize_results(results)
     return SweepReport(

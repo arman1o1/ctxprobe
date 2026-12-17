@@ -15,6 +15,7 @@ from collections.abc import Sequence
 
 from ctxprobe.haystack import (
     DEFAULT_CHARS_PER_TOKEN,
+    DEFAULT_CODE_CHARS_PER_TOKEN,
     build_code_blocks,
     build_prose_blocks,
     insert_at_depths,
@@ -186,7 +187,7 @@ def build_code_trace_case(
     depth_pct: float,
     *,
     seed: int = 42,
-    chars_per_token: float = DEFAULT_CHARS_PER_TOKEN,
+    chars_per_token: float = DEFAULT_CODE_CHARS_PER_TOKEN,
 ) -> ProbeCase:
     """Embed a 3-file constant + override chain inside a large synthetic Python codebase."""
     _validate_probe_inputs(target_tokens, chars_per_token, depth_pct)
@@ -250,16 +251,15 @@ def build_cache_probe_pair(
     *,
     seed: int = 42,
     chars_per_token: float = DEFAULT_CHARS_PER_TOKEN,
+    warm_repeats: int = 1,
 ) -> list[ProbeCase]:
-    """Build a cold + warm pair with an identical byte-0 mega-context prefix."""
+    """Build a cold + warm(s) sequence with an identical byte-0 mega-context prefix."""
     _validate_probe_inputs(target_tokens, chars_per_token)
+    validate_int(warm_repeats, "warm_repeats", min_value=1, max_value=20)
     pair_id = f"cache-{format_token_count(target_tokens).lower()}"
 
     code_cold = f"CACHE-A-{_deterministic_token(f'{seed}:{pair_id}:cold', 6)}"
-    code_warm = f"CACHE-B-{_deterministic_token(f'{seed}:{pair_id}:warm', 6)}"
-
     needle_a = f"\n[CACHE-FACT-A] Regional failover passphrase ALPHA is {code_cold}.\n"
-    needle_b = f"\n[CACHE-FACT-B] Regional failover passphrase BETA is {code_warm}.\n"
 
     blocks = build_prose_blocks(
         target_tokens,
@@ -267,49 +267,110 @@ def build_cache_probe_pair(
         chars_per_token=chars_per_token,
         block_prefix="ARC",
     )
-    shared_prefix = insert_at_depths(blocks, [(0.25, needle_a), (0.75, needle_b)])
+
+    if warm_repeats == 1:
+        code_warm = f"CACHE-B-{_deterministic_token(f'{seed}:{pair_id}:warm', 6)}"
+        needle_b = f"\n[CACHE-FACT-B] Regional failover passphrase BETA is {code_warm}.\n"
+        shared_prefix = insert_at_depths(blocks, [(0.25, needle_a), (0.75, needle_b)])
+        prefix_sha = hashlib.sha256(shared_prefix.encode("utf-8")).hexdigest()[:16]
+        static_system = f"{SYSTEM_PROMPT}\n\n=== ARCHIVE ===\n{shared_prefix}"
+
+        q_cold = (
+            "\n\n=== QUESTION ===\n"
+            "What is the exact Regional failover passphrase ALPHA in the archive above?\n"
+            'Return ONLY JSON: {"passphrase": "<CACHE-A-...>"}\n'
+        )
+        q_warm = (
+            "\n\n=== QUESTION ===\n"
+            "What is the exact Regional failover passphrase BETA in the archive above?\n"
+            'Return ONLY JSON: {"passphrase": "<CACHE-B-...>"}\n'
+        )
+
+        cold_case = ProbeCase(
+            case_id=f"{pair_id}-cold",
+            task="cache_probe",
+            target_tokens=target_tokens,
+            depth_pct=0.25,
+            system_prompt=static_system,
+            user_prompt=q_cold.strip(),
+            expected={"passphrase": code_cold},
+            cache_pass="cold",
+            pair_id=pair_id,
+            metadata={"shared_prefix_sha256": prefix_sha},
+        )
+        warm_case = ProbeCase(
+            case_id=f"{pair_id}-warm",
+            task="cache_probe",
+            target_tokens=target_tokens,
+            depth_pct=0.75,
+            system_prompt=static_system,
+            user_prompt=q_warm.strip(),
+            expected={"passphrase": code_warm},
+            cache_pass="warm",
+            pair_id=pair_id,
+            metadata={"shared_prefix_sha256": prefix_sha},
+        )
+        return [cold_case, warm_case]
+
+    insertions: list[tuple[float, str]] = [(0.25, needle_a)]
+    warm_specs: list[tuple[int, float, str]] = []
+    for w_idx in range(1, warm_repeats + 1):
+        w_depth = round(0.35 + 0.55 * (w_idx - 1) / max(1, warm_repeats - 1), 3)
+        w_code = f"CACHE-W{w_idx}-{_deterministic_token(f'{seed}:{pair_id}:warm:{w_idx}', 6)}"
+        w_needle = (
+            f"\n[CACHE-FACT-W{w_idx}] Regional failover passphrase WARM-{w_idx} is {w_code}.\n"
+        )
+        insertions.append((w_depth, w_needle))
+        warm_specs.append((w_idx, w_depth, w_code))
+
+    shared_prefix = insert_at_depths(blocks, insertions)
+    prefix_sha = hashlib.sha256(shared_prefix.encode("utf-8")).hexdigest()[:16]
+    static_system = f"{SYSTEM_PROMPT}\n\n=== ARCHIVE ===\n{shared_prefix}"
 
     q_cold = (
         "\n\n=== QUESTION ===\n"
         "What is the exact Regional failover passphrase ALPHA in the archive above?\n"
         'Return ONLY JSON: {"passphrase": "<CACHE-A-...>"}\n'
     )
-    q_warm = (
-        "\n\n=== QUESTION ===\n"
-        "What is the exact Regional failover passphrase BETA in the archive above?\n"
-        'Return ONLY JSON: {"passphrase": "<CACHE-B-...>"}\n'
-    )
-
-    static_system = f"{SYSTEM_PROMPT}\n\n=== ARCHIVE ===\n{shared_prefix}"
-    cold_case = ProbeCase(
-        case_id=f"{pair_id}-cold",
-        task="cache_probe",
-        target_tokens=target_tokens,
-        depth_pct=0.25,
-        system_prompt=static_system,
-        user_prompt=q_cold.strip(),
-        expected={"passphrase": code_cold},
-        cache_pass="cold",
-        pair_id=pair_id,
-        metadata={
-            "shared_prefix_sha256": hashlib.sha256(shared_prefix.encode("utf-8")).hexdigest()[:16]
-        },
-    )
-    warm_case = ProbeCase(
-        case_id=f"{pair_id}-warm",
-        task="cache_probe",
-        target_tokens=target_tokens,
-        depth_pct=0.75,
-        system_prompt=static_system,
-        user_prompt=q_warm.strip(),
-        expected={"passphrase": code_warm},
-        cache_pass="warm",
-        pair_id=pair_id,
-        metadata={
-            "shared_prefix_sha256": hashlib.sha256(shared_prefix.encode("utf-8")).hexdigest()[:16]
-        },
-    )
-    return [cold_case, warm_case]
+    cases_out: list[ProbeCase] = [
+        ProbeCase(
+            case_id=f"{pair_id}-cold",
+            task="cache_probe",
+            target_tokens=target_tokens,
+            depth_pct=0.25,
+            system_prompt=static_system,
+            user_prompt=q_cold.strip(),
+            expected={"passphrase": code_cold},
+            cache_pass="cold",
+            pair_id=pair_id,
+            metadata={"shared_prefix_sha256": prefix_sha, "warm_repeats": warm_repeats},
+        )
+    ]
+    for w_idx, w_depth, w_code in warm_specs:
+        q_warm = (
+            "\n\n=== QUESTION ===\n"
+            f"What is the exact Regional failover passphrase WARM-{w_idx} in the archive above?\n"
+            f'Return ONLY JSON: {{"passphrase": "<CACHE-W{w_idx}-...>"}}\n'
+        )
+        cases_out.append(
+            ProbeCase(
+                case_id=f"{pair_id}-warm-{w_idx}",
+                task="cache_probe",
+                target_tokens=target_tokens,
+                depth_pct=w_depth,
+                system_prompt=static_system,
+                user_prompt=q_warm.strip(),
+                expected={"passphrase": w_code},
+                cache_pass="warm",
+                pair_id=pair_id,
+                metadata={
+                    "shared_prefix_sha256": prefix_sha,
+                    "warm_repeat_index": w_idx,
+                    "warm_repeats": warm_repeats,
+                },
+            )
+        )
+    return cases_out
 
 
 def build_sweep_cases(
@@ -319,14 +380,22 @@ def build_sweep_cases(
     depths: Sequence[float],
     seed: int = 42,
     chars_per_token: float = DEFAULT_CHARS_PER_TOKEN,
+    code_chars_per_token: float = DEFAULT_CODE_CHARS_PER_TOKEN,
+    warm_repeats: int = 1,
 ) -> list[ProbeCase]:
     """Generate the ordered list of ProbeCases for a full benchmark sweep."""
+    validate_int(warm_repeats, "warm_repeats", min_value=1, max_value=20)
     cases: list[ProbeCase] = []
     for length in lengths:
         for task in tasks:
             if task == "cache_probe":
                 cases.extend(
-                    build_cache_probe_pair(length, seed=seed, chars_per_token=chars_per_token)
+                    build_cache_probe_pair(
+                        length,
+                        seed=seed,
+                        chars_per_token=chars_per_token,
+                        warm_repeats=warm_repeats,
+                    )
                 )
             elif task == "multihop":
                 for depth in depths:
@@ -346,7 +415,7 @@ def build_sweep_cases(
                 for depth in depths:
                     cases.append(
                         build_code_trace_case(
-                            length, depth, seed=seed, chars_per_token=chars_per_token
+                            length, depth, seed=seed, chars_per_token=code_chars_per_token
                         )
                     )
             else:

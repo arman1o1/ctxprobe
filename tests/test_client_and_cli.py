@@ -5,14 +5,17 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import threading
+import time
 import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from ctxprobe.cli import main
+from ctxprobe.cli import _build_parser, main
 from ctxprobe.client import (
+    DEFAULT_MAX_TOKENS,
     CassetteStore,
     OpenAICompatClient,
     RawCompletion,
@@ -165,11 +168,13 @@ def test_bundled_savant_cassette_replays_64k_offline() -> None:
         Path(__file__).resolve().parent.parent / "benchmarks" / "subq-savant-1.4" / "cassette.jsonl"
     )
     assert cassette.exists()
+    # The bundled Dec 2026 baseline cassette was recorded with unified 3.85 chars/token.
     cases = build_sweep_cases(
         tasks=["multihop", "contradiction", "code_trace", "cache_probe"],
         lengths=[64_000],
         depths=[0.50],
         seed=42,
+        code_chars_per_token=3.85,
     )
     report = run_sweep(
         cases,
@@ -180,6 +185,22 @@ def test_bundled_savant_cassette_replays_64k_offline() -> None:
     assert report.summary["total_cases"] == 5
     assert report.summary["passed_cases"] == 5
     assert report.summary["error_cases"] == 0
+    assert report.summary["reasoning_truncated_cases"] == 0
+
+    # Replaying the 1M multihop probe flags reasoning_truncated (1024/1024 reasoning tokens).
+    mh_1m = build_sweep_cases(tasks=["multihop"], lengths=[1_000_000], depths=[0.50], seed=42)
+    trunc_report = run_sweep(
+        mh_1m,
+        model="subq-savant-1.4",
+        replay_cassette=cassette,
+        reasoning_effort="low",
+    )
+    assert trunc_report.summary["reasoning_truncated_cases"] == 1
+    trunc_res = trunc_report.results[0]
+    assert trunc_res.metrics.reasoning_truncated is True
+    assert "reasoning_truncated" in trunc_res.explanation
+    assert "reasoning_truncated" in render_markdown_report(trunc_report)
+    assert "badge warn" in render_html_report(trunc_report)
 
 
 def test_bom_and_strict_json_rejection(tmp_path: Path) -> None:
@@ -312,3 +333,103 @@ def test_html_xss_escape_and_broken_pipe_and_empty_error(tmp_path: Path) -> None
 
     with patch("ctxprobe.cli._cmd_run", side_effect=BrokenPipeError()):
         assert main(["run", "--lengths", "4k", "--depths", "0.5", "--dry-run"]) == 0
+
+
+def test_default_max_tokens_and_cli_validation(tmp_path: Path) -> None:
+    parser = _build_parser()
+    parsed = parser.parse_args(["run"])
+    assert DEFAULT_MAX_TOKENS == 4096
+    assert parsed.max_tokens == 4096
+    assert parsed.warm_repeats == 1
+    assert parsed.concurrency == 1
+
+    assert main(["run", "--warm-repeats", "0", "--dry-run"]) == 1
+    assert main(["run", "--concurrency", "0", "--dry-run"]) == 1
+    assert main(["run", "--code-chars-per-token", "0.5", "--dry-run"]) == 1
+
+
+def test_concurrent_non_cache_execution_preserves_order_and_cache_sequence(
+    tmp_path: Path,
+) -> None:
+    cases = build_sweep_cases(
+        tasks=["multihop", "contradiction", "code_trace", "cache_probe"],
+        lengths=[4_000],
+        depths=[0.5],
+        seed=42,
+        warm_repeats=2,
+    )
+    # 3 non-cache + 1 cold + 2 warm = 6 cases
+    assert len(cases) == 6
+    expected_by_prompt = {c.user_prompt: c for c in cases}
+
+    call_log: list[tuple[str, int]] = []
+    log_lock = threading.Lock()
+    active_non_cache = 0
+    max_parallel_non_cache = 0
+
+    class _FakeParallelClient(OpenAICompatClient):
+        def complete(
+            self,
+            *,
+            model: str,
+            system_prompt: str,
+            user_prompt: str,
+            max_tokens: int = DEFAULT_MAX_TOKENS,
+            reasoning_effort: str | None = "low",
+            temperature: float | None = None,
+        ) -> RawCompletion:
+            nonlocal active_non_cache, max_parallel_non_cache
+            case = expected_by_prompt[user_prompt]
+            if case.task != "cache_probe":
+                with log_lock:
+                    active_non_cache += 1
+                    max_parallel_non_cache = max(max_parallel_non_cache, active_non_cache)
+                time.sleep(0.05)
+                with log_lock:
+                    active_non_cache -= 1
+                    call_log.append((case.case_id, threading.get_ident()))
+                cached = 0
+                ttft = 0.5
+            else:
+                # Verify cache_probe runs sequentially after non-cache with zero overlap.
+                with log_lock:
+                    assert active_non_cache == 0
+                    call_log.append((case.case_id, threading.get_ident()))
+                cached = 3900 if case.cache_pass == "warm" else 0
+                ttft = 0.2 if case.cache_pass == "warm" else 1.2
+
+            return RawCompletion(
+                content=json.dumps(case.expected),
+                prompt_tokens=4000,
+                cached_tokens=cached,
+                completion_tokens=40,
+                reasoning_tokens=10,
+                ttft_s=ttft,
+                total_latency_s=ttft + 0.1,
+                finish_reason="stop",
+            )
+
+    cassette_path = tmp_path / "concurrent.jsonl"
+    report = run_sweep(
+        cases,
+        model="subq-savant-1.4",
+        client=_FakeParallelClient(),
+        concurrency=3,
+        record_cassette=cassette_path,
+    )
+
+    assert max_parallel_non_cache >= 2
+    # Cache probe calls must happen in strict cold -> warm-1 -> warm-2 order.
+    cache_order = [cid for cid, _ in call_log if cid.startswith("cache-")]
+    assert cache_order == ["cache-4k-cold", "cache-4k-warm-1", "cache-4k-warm-2"]
+    # Results preserve original case order.
+    assert [r.case_id for r in report.results] == [c.case_id for c in cases]
+    assert report.summary["overall_accuracy"] == 1.0
+    assert report.summary["cache_pairs"][0]["warm_repeats"] == 2
+    assert report.summary["cache_pairs"][0]["warm_replica_hits"] == 2
+
+    # Concurrent cassette recording must produce a clean, replayable JSONL cassette.
+    replayed = run_sweep(cases, model="subq-savant-1.4", replay_cassette=cassette_path)
+    assert replayed.summary["passed_cases"] == 6
+    assert "Replica Hits" in render_markdown_report(replayed)
+    assert "hits" in render_html_report(replayed)

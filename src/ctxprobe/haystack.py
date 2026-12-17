@@ -13,8 +13,10 @@ from collections.abc import Sequence
 from ctxprobe.models import validate_finite_float, validate_int
 
 # Empirical calibration for BPE tokenizers on structured English + technical identifiers.
-# Users can override chars_per_token if targeting a different tokenizer family.
+# Synthetic Python code tokenizes denser (~2.8 chars/token), so code_trace uses its own default.
+# Users can override either ratio if targeting a different tokenizer family.
 DEFAULT_CHARS_PER_TOKEN = 3.85
+DEFAULT_CODE_CHARS_PER_TOKEN = 2.85
 
 _REGIONS = ("us-east-1", "us-west-2", "eu-central-1", "ap-south-1", "ap-northeast-1")
 _SERVICES = (
@@ -96,7 +98,7 @@ def build_code_blocks(
     target_tokens: int,
     *,
     seed: int = 42,
-    chars_per_token: float = DEFAULT_CHARS_PER_TOKEN,
+    chars_per_token: float = DEFAULT_CODE_CHARS_PER_TOKEN,
 ) -> list[str]:
     """Generate deterministic synthetic Python module blocks summing to ~target_tokens."""
     validate_int(target_tokens, "target_tokens", min_value=1)

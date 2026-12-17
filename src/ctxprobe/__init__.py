@@ -1,6 +1,7 @@
 """ctxprobe: Ultra-long-context (64K-4M) LLM evaluation and prefix-cache profiler."""
 
-from ctxprobe.client import CassetteStore, OpenAICompatClient, run_sweep
+from ctxprobe.client import DEFAULT_MAX_TOKENS, CassetteStore, OpenAICompatClient, run_sweep
+from ctxprobe.haystack import DEFAULT_CHARS_PER_TOKEN, DEFAULT_CODE_CHARS_PER_TOKEN
 from ctxprobe.models import (
     CtxProbeError,
     PricingConfig,
@@ -31,6 +32,9 @@ __version__ = "0.1.0"
 
 __all__ = [
     "__version__",
+    "DEFAULT_CHARS_PER_TOKEN",
+    "DEFAULT_CODE_CHARS_PER_TOKEN",
+    "DEFAULT_MAX_TOKENS",
     "CassetteStore",
     "CtxProbeError",
     "OpenAICompatClient",

@@ -45,6 +45,7 @@ def _summary_int(summary: dict[str, Any], key: str, default: int = 0) -> int:
 def render_markdown_report(report: SweepReport) -> str:
     """Render a concise, GitHub-ready Markdown benchmark report."""
     s = report.summary
+    trunc_cases = sum(1 for r in report.results if r.metrics.reasoning_truncated)
     lines: list[str] = [
         f"# ctxprobe Report: `{report.model}`",
         "",
@@ -58,11 +59,23 @@ def render_markdown_report(report: SweepReport) -> str:
         f"**Total Prompt Tokens:** {_summary_int(s, 'total_prompt_tokens'):,} | "
         f"**Est. Cost:** ${_summary_float(s, 'total_estimated_cost_usd'):.4f}",
         "",
-        "## Accuracy & Latency by Context Length",
-        "",
-        "| Target Tier | Mean Prompt Tokens | Accuracy | Mean TTFT (s) | Mean Reasoning Tok | Mean Cache Hit |",
-        "| :--- | ---: | ---: | ---: | ---: | ---: |",
     ]
+    if trunc_cases > 0:
+        lines.extend(
+            [
+                f"> **Warning:** {trunc_cases} case(s) hit `reasoning_truncated` "
+                "(`completion_tokens == reasoning_tokens > 0`); increase `--max-tokens`.",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "## Accuracy & Latency by Context Length",
+            "",
+            "| Target Tier | Mean Prompt Tokens | Accuracy | Mean TTFT (s) | Mean Reasoning Tok | Mean Cache Hit |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: |",
+        ]
+    )
     for tier, stats in (s.get("by_length") or {}).items():
         lines.append(
             f"| {tier} | {stats['mean_prompt_tokens']:,} | "
@@ -88,22 +101,46 @@ def render_markdown_report(report: SweepReport) -> str:
 
     cache_pairs = s.get("cache_pairs") or []
     if cache_pairs:
-        lines.extend(
-            [
-                "",
-                "## Implicit Prefix-Cache Benchmark (Cold vs. Warm)",
-                "",
-                "| Tier | Prompt Tokens | Warm Cached Tokens | Cache Hit % | Cold TTFT (s) | Warm TTFT (s) | Speedup | Cost Saved |",
-                "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-            ]
-        )
-        for p in cache_pairs:
-            lines.append(
-                f"| {format_token_count(p['target_tokens'])} | {p['actual_prompt_tokens']:,} | "
-                f"{p['warm_cached_tokens']:,} | {p['warm_cache_hit_ratio'] * 100:.1f}% | "
-                f"{p['cold_ttft_s']:.2f} | {p['warm_ttft_s']:.2f} | "
-                f"{p['ttft_speedup_x']:.2f}x | {p['cost_saved_pct']:.1f}% |"
+        has_multi_warm = any(p.get("warm_repeats", 1) > 1 for p in cache_pairs)
+        if has_multi_warm:
+            lines.extend(
+                [
+                    "",
+                    "## Implicit Prefix-Cache Benchmark (Cold vs. Warm)",
+                    "",
+                    "| Tier | Prompt Tokens | Warm Cached Tokens | Cache Hit % | Replica Hits | Cold TTFT (s) | Warm TTFT (mean / best / stdev) | Speedup | Cost Saved |",
+                    "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+                ]
             )
+            for p in cache_pairs:
+                repeats = p.get("warm_repeats", 1)
+                hits = p.get("warm_replica_hits", 1 if p["warm_cache_hit_ratio"] >= 0.5 else 0)
+                best_t = p.get("warm_best_ttft_s", p["warm_ttft_s"])
+                stdev_t = p.get("warm_ttft_stdev_s", 0.0)
+                lines.append(
+                    f"| {format_token_count(p['target_tokens'])} | {p['actual_prompt_tokens']:,} | "
+                    f"{p['warm_cached_tokens']:,} | {p['warm_cache_hit_ratio'] * 100:.1f}% | "
+                    f"{hits}/{repeats} | {p['cold_ttft_s']:.2f} | "
+                    f"{p['warm_ttft_s']:.2f}s / {best_t:.2f}s / {stdev_t:.2f}s | "
+                    f"{p['ttft_speedup_x']:.2f}x | {p['cost_saved_pct']:.1f}% |"
+                )
+        else:
+            lines.extend(
+                [
+                    "",
+                    "## Implicit Prefix-Cache Benchmark (Cold vs. Warm)",
+                    "",
+                    "| Tier | Prompt Tokens | Warm Cached Tokens | Cache Hit % | Cold TTFT (s) | Warm TTFT (s) | Speedup | Cost Saved |",
+                    "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+                ]
+            )
+            for p in cache_pairs:
+                lines.append(
+                    f"| {format_token_count(p['target_tokens'])} | {p['actual_prompt_tokens']:,} | "
+                    f"{p['warm_cached_tokens']:,} | {p['warm_cache_hit_ratio'] * 100:.1f}% | "
+                    f"{p['cold_ttft_s']:.2f} | {p['warm_ttft_s']:.2f} | "
+                    f"{p['ttft_speedup_x']:.2f}x | {p['cost_saved_pct']:.1f}% |"
+                )
 
     lines.extend(
         [
@@ -116,10 +153,15 @@ def render_markdown_report(report: SweepReport) -> str:
     )
     for r in report.results:
         status = "PASS" if r.passed else ("ERR" if r.error is not None else "FAIL")
+        reason_cell = (
+            f"{r.metrics.reasoning_tokens} (trunc)"
+            if r.metrics.reasoning_truncated
+            else f"{r.metrics.reasoning_tokens}"
+        )
         lines.append(
             f"| `{r.case_id}` | `{r.task}` | {r.metrics.prompt_tokens:,} | "
             f"{r.metrics.cached_tokens:,} | {int(round(r.depth_pct * 100))}% | {status} | "
-            f"{r.metrics.ttft_s:.2f} | {r.metrics.reasoning_tokens} | {r.metrics.estimated_cost_usd:.5f} |"
+            f"{r.metrics.ttft_s:.2f} | {reason_cell} | {r.metrics.estimated_cost_usd:.5f} |"
         )
     return "\n".join(lines) + "\n"
 
@@ -195,10 +237,11 @@ def _build_cache_svg(cache_pairs: list[dict[str, Any]]) -> str:
         return "<p class='muted'>No cache_probe pairs recorded in this sweep.</p>"
 
     max_ttft = max(max(p["cold_ttft_s"], p["warm_ttft_s"], 0.1) for p in cache_pairs)
+    has_multi_warm = any(p.get("warm_repeats", 1) > 1 for p in cache_pairs)
     row_h = 54
     left_pad = 72
-    bar_max = 360
-    width = left_pad + bar_max + 150
+    bar_max = 340 if has_multi_warm else 360
+    width = left_pad + bar_max + (250 if has_multi_warm else 150)
     height = 28 + len(cache_pairs) * row_h
 
     parts = [
@@ -209,13 +252,25 @@ def _build_cache_svg(cache_pairs: list[dict[str, Any]]) -> str:
         tier = format_token_count(p["target_tokens"])
         cold_w = max(4.0, (p["cold_ttft_s"] / max_ttft) * bar_max)
         warm_w = max(4.0, (p["warm_ttft_s"] / max_ttft) * bar_max)
+        repeats = p.get("warm_repeats", 1)
+        if repeats > 1:
+            hits = p.get("warm_replica_hits", 0)
+            best_t = p.get("warm_best_ttft_s", p["warm_ttft_s"])
+            warm_lbl = (
+                f"Warm {p['warm_ttft_s']:.2f}s (best {best_t:.2f}s, "
+                f"{hits}/{repeats} hits, {p['ttft_speedup_x']:.2f}x)"
+            )
+        else:
+            warm_lbl = (
+                f"Warm {p['warm_ttft_s']:.2f}s "
+                f"({p['ttft_speedup_x']:.2f}x, {p['warm_cache_hit_ratio'] * 100:.0f}% hit)"
+            )
         parts.append(
             f'<text x="{left_pad - 10}" y="{y + 22}" text-anchor="end" fill="#e2e8f0" font-size="12" font-weight="700">{html.escape(tier)}</text>'
             f'<rect x="{left_pad}" y="{y + 4}" width="{cold_w:.1f}" height="14" rx="4" fill="#38bdf8"/>'
             f'<text x="{left_pad + cold_w + 8:.1f}" y="{y + 15}" fill="#bae6fd" font-size="11">Cold {p["cold_ttft_s"]:.2f}s</text>'
             f'<rect x="{left_pad}" y="{y + 23}" width="{warm_w:.1f}" height="14" rx="4" fill="#10b981"/>'
-            f'<text x="{left_pad + warm_w + 8:.1f}" y="{y + 34}" fill="#a7f3d0" font-size="11">'
-            f"Warm {p['warm_ttft_s']:.2f}s ({p['ttft_speedup_x']:.2f}x, {p['warm_cache_hit_ratio'] * 100:.0f}% hit)</text>"
+            f'<text x="{left_pad + warm_w + 8:.1f}" y="{y + 34}" fill="#a7f3d0" font-size="11">{html.escape(warm_lbl)}</text>'
         )
     parts.append("</svg>")
     return "".join(parts)
@@ -226,11 +281,22 @@ def render_html_report(report: SweepReport) -> str:
     s = report.summary
     heatmap_svg = _build_heatmap_svg(report)
     cache_svg = _build_cache_svg(s.get("cache_pairs") or [])
+    trunc_cases = sum(1 for r in report.results if r.metrics.reasoning_truncated)
+    trunc_banner = (
+        f"<div class='alert'><strong>Warning:</strong> {trunc_cases} case(s) exhausted "
+        "completion tokens on reasoning (<code>completion_tokens == reasoning_tokens &gt; 0</code>). "
+        "Increase <code>--max-tokens</code>.</div>"
+        if trunc_cases > 0
+        else ""
+    )
 
     rows_html = []
     for r in report.results:
         badge_cls = "pass" if r.passed else ("err" if r.error is not None else "fail")
         badge_txt = "PASS" if r.passed else ("ERR" if r.error is not None else "FAIL")
+        trunc_badge = (
+            " <span class='badge warn'>trunc</span>" if r.metrics.reasoning_truncated else ""
+        )
         rows_html.append(
             "<tr>"
             f"<td><code>{html.escape(r.case_id)}</code></td>"
@@ -240,7 +306,7 @@ def render_html_report(report: SweepReport) -> str:
             f"<td class='num'>{int(round(r.depth_pct * 100))}%</td>"
             f"<td><span class='badge {badge_cls}'>{badge_txt}</span></td>"
             f"<td class='num'>{r.metrics.ttft_s:.2f}s</td>"
-            f"<td class='num'>{r.metrics.reasoning_tokens}</td>"
+            f"<td class='num'>{r.metrics.reasoning_tokens}{trunc_badge}</td>"
             f"<td class='num'>${r.metrics.estimated_cost_usd:.5f}</td>"
             "</tr>"
         )
@@ -273,6 +339,8 @@ def render_html_report(report: SweepReport) -> str:
   .badge.pass {{ background:#064e3b; color:#6ee7b7; }}
   .badge.fail {{ background:#7f1d1d; color:#fca5a5; }}
   .badge.err {{ background:#374151; color:#d1d5db; }}
+  .badge.warn {{ background:#78350f; color:#fcd34d; }}
+  .alert {{ background:#451a03; border:1px solid #92400e; color:#fde68a; border-radius:10px; padding:12px 16px; margin-bottom:20px; font-size:0.9rem; }}
   .muted {{ color:var(--muted); }}
 </style>
 </head>
@@ -280,6 +348,7 @@ def render_html_report(report: SweepReport) -> str:
 <div class="wrap">
   <h1>ctxprobe – {html.escape(report.model)}</h1>
   <p class="sub">Endpoint: <code>{html.escape(report.base_url)}</code> &middot; Effort: <code>{html.escape(report.reasoning_effort or "default")}</code> &middot; Generated: {html.escape(report.created_at)}</p>
+  {trunc_banner}
   <div class="kpis">
     <div class="kpi"><div class="lbl">Overall Accuracy</div><div class="val">{_summary_float(s, "overall_accuracy") * 100:.1f}%</div></div>
     <div class="kpi"><div class="lbl">Mean TTFT</div><div class="val">{_summary_float(s, "mean_ttft_s"):.2f}s</div></div>

@@ -197,6 +197,7 @@ class ProbeMetrics:
     cache_hit_ratio: float
     reasoning_ratio: float
     estimated_cost_usd: float
+    reasoning_truncated: bool = False
 
     def __post_init__(self) -> None:
         validate_int(self.prompt_tokens, "metrics.prompt_tokens", min_value=0)
@@ -213,6 +214,10 @@ class ProbeMetrics:
             self.reasoning_ratio, "metrics.reasoning_ratio", min_value=0.0, max_value=1.0
         )
         validate_finite_float(self.estimated_cost_usd, "metrics.estimated_cost_usd", min_value=0.0)
+        if not isinstance(self.reasoning_truncated, bool):
+            raise ValidationError(
+                f"metrics.reasoning_truncated must be a boolean, got {self.reasoning_truncated!r}"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -315,6 +320,25 @@ class SweepReport:
             if not isinstance(item, dict):
                 raise ValidationError(f"results[{idx}] must be an object.")
             m = _validate_dict(item.get("metrics"), f"results[{idx}].metrics")
+            comp_tokens = validate_int(
+                m.get("completion_tokens", 0),
+                f"results[{idx}].metrics.completion_tokens",
+                min_value=0,
+            )
+            reas_tokens = validate_int(
+                m.get("reasoning_tokens", 0),
+                f"results[{idx}].metrics.reasoning_tokens",
+                min_value=0,
+            )
+            if "reasoning_truncated" in m and m["reasoning_truncated"] is not None:
+                if not isinstance(m["reasoning_truncated"], bool):
+                    raise ValidationError(
+                        f"results[{idx}].metrics.reasoning_truncated must be a boolean."
+                    )
+                reas_truncated = m["reasoning_truncated"]
+            else:
+                reas_truncated = comp_tokens > 0 and comp_tokens == reas_tokens
+
             metrics = ProbeMetrics(
                 prompt_tokens=validate_int(
                     m.get("prompt_tokens", 0), f"results[{idx}].metrics.prompt_tokens", min_value=0
@@ -322,16 +346,8 @@ class SweepReport:
                 cached_tokens=validate_int(
                     m.get("cached_tokens", 0), f"results[{idx}].metrics.cached_tokens", min_value=0
                 ),
-                completion_tokens=validate_int(
-                    m.get("completion_tokens", 0),
-                    f"results[{idx}].metrics.completion_tokens",
-                    min_value=0,
-                ),
-                reasoning_tokens=validate_int(
-                    m.get("reasoning_tokens", 0),
-                    f"results[{idx}].metrics.reasoning_tokens",
-                    min_value=0,
-                ),
+                completion_tokens=comp_tokens,
+                reasoning_tokens=reas_tokens,
                 ttft_s=validate_finite_float(m.get("ttft_s", 0.0), "metrics.ttft_s", min_value=0.0),
                 total_latency_s=validate_finite_float(
                     m.get("total_latency_s", 0.0), "metrics.total_latency_s", min_value=0.0
@@ -354,6 +370,7 @@ class SweepReport:
                 estimated_cost_usd=validate_finite_float(
                     m.get("estimated_cost_usd", 0.0), "metrics.estimated_cost_usd", min_value=0.0
                 ),
+                reasoning_truncated=reas_truncated,
             )
             passed_raw = item.get("passed", False)
             if not isinstance(passed_raw, bool):

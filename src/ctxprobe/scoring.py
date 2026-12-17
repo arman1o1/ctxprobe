@@ -219,44 +219,72 @@ def summarize_results(results: Sequence[ProbeResult]) -> dict[str, Any]:
         for k, b in sorted(by_length.items(), key=lambda kv: kv[1]["target_tokens"])
     }
 
-    # Pair up cold & warm cache_probe results.
-    pairs: dict[str, dict[str, ProbeResult]] = {}
+    # Pair up cold & warm cache_probe results (supporting multiple warm repeats).
+    pairs: dict[str, dict[str, Any]] = {}
     for r in results:
         if r.task == "cache_probe" and r.pair_id and r.error is None:
-            pairs.setdefault(r.pair_id, {})[r.cache_pass] = r
+            bucket = pairs.setdefault(r.pair_id, {"cold": None, "warm": []})
+            if r.cache_pass == "cold":
+                bucket["cold"] = r
+            elif r.cache_pass == "warm":
+                bucket["warm"].append(r)
 
     cache_pairs_summary: list[dict[str, Any]] = []
     for pair_id, members in sorted(
-        pairs.items(), key=lambda kv: kv[1].get("cold", next(iter(kv[1].values()))).target_tokens
+        pairs.items(),
+        key=lambda kv: (
+            (kv[1]["cold"] or kv[1]["warm"][0]).target_tokens
+            if (kv[1]["cold"] or kv[1]["warm"])
+            else 0
+        ),
     ):
-        cold = members.get("cold")
-        warm = members.get("warm")
-        if not cold or not warm:
+        cold: ProbeResult | None = members["cold"]
+        warm_runs: list[ProbeResult] = members["warm"]
+        if not cold or not warm_runs:
             continue
-        speedup = (
-            round(cold.metrics.ttft_s / warm.metrics.ttft_s, 2) if warm.metrics.ttft_s > 0 else 0.0
+        warm_ttfts = [w.metrics.ttft_s for w in warm_runs]
+        warm_ttft_mean = _safe_mean(warm_ttfts)
+        warm_ttft_best = round(min(warm_ttfts), 4)
+        warm_ttft_worst = round(max(warm_ttfts), 4)
+        warm_ttft_stdev = round(statistics.stdev(warm_ttfts), 4) if len(warm_ttfts) >= 2 else 0.0
+        warm_hit_ratios = [w.metrics.cache_hit_ratio for w in warm_runs]
+        warm_hit_mean = _safe_mean(warm_hit_ratios)
+        warm_hit_best = round(max(warm_hit_ratios), 4)
+        warm_cached_mean = int(
+            round(_safe_mean([float(w.metrics.cached_tokens) for w in warm_runs]))
         )
+        warm_cost_mean = round(
+            statistics.fmean([w.metrics.estimated_cost_usd for w in warm_runs]), 6
+        )
+        speedup = round(cold.metrics.ttft_s / warm_ttft_mean, 2) if warm_ttft_mean > 0 else 0.0
+        best_speedup = round(cold.metrics.ttft_s / warm_ttft_best, 2) if warm_ttft_best > 0 else 0.0
         cost_saved_pct = (
-            round(
-                (1.0 - warm.metrics.estimated_cost_usd / cold.metrics.estimated_cost_usd) * 100.0, 1
-            )
+            round((1.0 - warm_cost_mean / cold.metrics.estimated_cost_usd) * 100.0, 1)
             if cold.metrics.estimated_cost_usd > 0
             else 0.0
         )
+        replica_hits = sum(1 for w in warm_runs if w.metrics.cache_hit_ratio >= 0.5)
         cache_pairs_summary.append(
             {
                 "pair_id": pair_id,
                 "target_tokens": cold.target_tokens,
-                "actual_prompt_tokens": warm.metrics.prompt_tokens,
-                "warm_cached_tokens": warm.metrics.cached_tokens,
-                "warm_cache_hit_ratio": warm.metrics.cache_hit_ratio,
+                "actual_prompt_tokens": warm_runs[0].metrics.prompt_tokens,
+                "warm_repeats": len(warm_runs),
+                "warm_replica_hits": replica_hits,
+                "warm_cached_tokens": warm_cached_mean,
+                "warm_cache_hit_ratio": warm_hit_mean,
+                "warm_best_cache_hit_ratio": warm_hit_best,
                 "cold_ttft_s": cold.metrics.ttft_s,
-                "warm_ttft_s": warm.metrics.ttft_s,
+                "warm_ttft_s": warm_ttft_mean,
+                "warm_best_ttft_s": warm_ttft_best,
+                "warm_worst_ttft_s": warm_ttft_worst,
+                "warm_ttft_stdev_s": warm_ttft_stdev,
                 "ttft_speedup_x": speedup,
+                "warm_best_speedup_x": best_speedup,
                 "cold_cost_usd": cold.metrics.estimated_cost_usd,
-                "warm_cost_usd": warm.metrics.estimated_cost_usd,
+                "warm_cost_usd": warm_cost_mean,
                 "cost_saved_pct": cost_saved_pct,
-                "both_passed": cold.passed and warm.passed,
+                "both_passed": cold.passed and all(w.passed for w in warm_runs),
             }
         )
 
@@ -264,6 +292,7 @@ def summarize_results(results: Sequence[ProbeResult]) -> dict[str, Any]:
         "total_cases": total,
         "passed_cases": passed,
         "error_cases": errors,
+        "reasoning_truncated_cases": sum(1 for r in valid if r.metrics.reasoning_truncated),
         "overall_accuracy": round(passed / total, 4) if total else 0.0,
         "mean_score": _safe_mean([r.score for r in results]),
         "mean_ttft_s": _safe_mean([r.metrics.ttft_s for r in valid]),

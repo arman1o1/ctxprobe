@@ -106,6 +106,90 @@ def test_cache_probe_pair_shares_exact_byte0_prefix() -> None:
     assert passed and score == 1.0
 
 
+def test_cache_probe_warm_repeats_and_variance_summary() -> None:
+    cases = build_cache_probe_pair(4_000, seed=21, warm_repeats=3)
+    assert len(cases) == 4
+    cold, w1, w2, w3 = cases
+    assert cold.cache_pass == "cold"
+    assert [w.cache_pass for w in (w1, w2, w3)] == ["warm", "warm", "warm"]
+    assert len({c.case_id for c in cases}) == 4
+    assert len({c.user_prompt for c in cases}) == 4
+    assert len({c.expected["passphrase"] for c in cases}) == 4
+    # All warm repeats share an exact byte-0 identical system_prompt prefix with cold.
+    assert w1.system_prompt == cold.system_prompt
+    assert w2.system_prompt == cold.system_prompt
+    assert w3.system_prompt == cold.system_prompt
+
+    for c in cases:
+        ok, sc, _ = score_probe(c, json.dumps(c.expected))
+        assert ok and sc == 1.0
+
+    r_cold = ProbeResult(
+        case_id=cold.case_id,
+        task="cache_probe",
+        target_tokens=4_000,
+        depth_pct=cold.depth_pct,
+        cache_pass="cold",
+        pair_id=cold.pair_id,
+        passed=True,
+        score=1.0,
+        prediction="{}",
+        expected=cold.expected,
+        explanation="ok",
+        metrics=ProbeMetrics(4000, 0, 40, 10, 6.0, 6.5, 80.0, 0.0, 0.25, 0.00042),
+    )
+    # Two warm replica hits (1.0s, 1.4s) + one replica miss (5.6s).
+    warm_metrics = [
+        ProbeMetrics(4000, 3950, 40, 10, 1.0, 1.3, 100.0, 0.9875, 0.25, 0.00006),
+        ProbeMetrics(4000, 0, 40, 10, 5.6, 6.0, 80.0, 0.0, 0.25, 0.00042),
+        ProbeMetrics(4000, 3950, 40, 10, 1.4, 1.7, 90.0, 0.9875, 0.25, 0.00006),
+    ]
+    warm_results = [
+        ProbeResult(
+            case_id=w.case_id,
+            task="cache_probe",
+            target_tokens=4_000,
+            depth_pct=w.depth_pct,
+            cache_pass="warm",
+            pair_id=w.pair_id,
+            passed=True,
+            score=1.0,
+            prediction="{}",
+            expected=w.expected,
+            explanation="ok",
+            metrics=m,
+        )
+        for w, m in zip((w1, w2, w3), warm_metrics, strict=True)
+    ]
+
+    summary = summarize_results([r_cold, *warm_results])
+    pair = summary["cache_pairs"][0]
+    assert pair["warm_repeats"] == 3
+    assert pair["warm_replica_hits"] == 2
+    assert pair["warm_best_ttft_s"] == 1.0
+    assert pair["warm_worst_ttft_s"] == 5.6
+    assert pair["warm_ttft_s"] == pytest.approx(2.6667, abs=1e-4)
+    assert pair["warm_ttft_stdev_s"] > 2.0
+    assert pair["warm_best_speedup_x"] == 6.0
+    assert pair["both_passed"] is True
+
+
+def test_build_sweep_cases_uses_separate_code_calibration() -> None:
+    default_cases = build_sweep_cases(
+        tasks=["multihop", "code_trace"], lengths=[16_000], depths=[0.5], seed=7
+    )
+    legacy_cases = build_sweep_cases(
+        tasks=["multihop", "code_trace"],
+        lengths=[16_000],
+        depths=[0.5],
+        seed=7,
+        code_chars_per_token=3.85,
+    )
+    # Prose multihop is unaffected by code_chars_per_token, while code_trace shrinks cleanly.
+    assert default_cases[0].user_prompt == legacy_cases[0].user_prompt
+    assert len(default_cases[1].user_prompt) < len(legacy_cases[1].user_prompt)
+
+
 def test_extract_json_object_fallback() -> None:
     assert extract_json_object('Here is the answer: {"a": 1}') == {"a": 1}
     assert extract_json_object("no json here") is None

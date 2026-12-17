@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 
 from ctxprobe.haystack import (
+    DEFAULT_CHARS_PER_TOKEN,
+    DEFAULT_CODE_CHARS_PER_TOKEN,
     build_code_blocks,
     build_prose_blocks,
     estimate_tokens,
@@ -123,7 +125,46 @@ def test_haystack_determinism_and_depth_insertion() -> None:
 
     c1 = build_code_blocks(2_000, seed=99)
     assert any("def compute_budget_" in blk for blk in c1)
+    # Code calibration (~2.85 chars/tok) allocates fewer chars than prose (~3.85 chars/tok).
+    assert DEFAULT_CODE_CHARS_PER_TOKEN < DEFAULT_CHARS_PER_TOKEN
+    assert len("".join(c1)) < len("".join(b1))
 
     text = insert_at_depths(["A\n", "B\n", "C\n", "D\n"], [(0.0, "START\n"), (1.0, "END\n")])
     assert text.startswith("START\nA\n")
     assert text.endswith("D\nEND\n")
+
+
+def test_reasoning_truncated_validation_and_from_dict_inference() -> None:
+    with pytest.raises(ValidationError):
+        ProbeMetrics(100, 0, 10, 10, 0.5, 0.6, 50.0, 0.0, 1.0, 0.001, "yes")  # type: ignore[arg-type]
+
+    # Legacy payloads omitting reasoning_truncated infer it from completion == reasoning > 0.
+    legacy_payload = SweepReport(
+        schema_version="1.0",
+        model="m1",
+        base_url="https://api.subq.ai/v1",
+        reasoning_effort="low",
+        created_at="2026-12-14T00:00:00Z",
+        pricing=PricingConfig(),
+        results=[
+            ProbeResult(
+                case_id="mh-1m-d50",
+                task="multihop",
+                target_tokens=1_000_000,
+                depth_pct=0.5,
+                cache_pass="single",
+                pair_id=None,
+                passed=False,
+                score=0.0,
+                prediction="",
+                expected={"final_code": "VAULT-1"},
+                explanation="empty",
+                metrics=ProbeMetrics(948_153, 0, 1024, 1024, 19.0, 22.0, 40.0, 0.0, 1.0, 0.095),
+            )
+        ],
+        summary={"overall_accuracy": 0.0},
+    ).to_dict()
+    del legacy_payload["results"][0]["metrics"]["reasoning_truncated"]
+
+    loaded = SweepReport.from_dict(legacy_payload)
+    assert loaded.results[0].metrics.reasoning_truncated is True

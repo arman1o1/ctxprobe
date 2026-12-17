@@ -10,8 +10,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from ctxprobe.client import DEFAULT_BASE_URL, DEFAULT_MODEL, OpenAICompatClient, run_sweep
-from ctxprobe.haystack import DEFAULT_CHARS_PER_TOKEN, estimate_tokens
+from ctxprobe.client import (
+    DEFAULT_BASE_URL,
+    DEFAULT_MAX_TOKENS,
+    DEFAULT_MODEL,
+    OpenAICompatClient,
+    run_sweep,
+)
+from ctxprobe.haystack import DEFAULT_CHARS_PER_TOKEN, DEFAULT_CODE_CHARS_PER_TOKEN, estimate_tokens
 from ctxprobe.models import (
     VALID_EFFORTS,
     VALID_TASKS,
@@ -22,6 +28,7 @@ from ctxprobe.models import (
     format_token_count,
     parse_token_length,
     validate_finite_float,
+    validate_int,
 )
 from ctxprobe.probes import build_sweep_cases
 from ctxprobe.report import (
@@ -81,7 +88,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Reasoning effort parameter (use 'none' to omit; default: low)",
     )
     run_p.add_argument(
-        "--max-tokens", type=int, default=1024, help="Max completion tokens (default: 1024)"
+        "--max-tokens",
+        type=int,
+        default=DEFAULT_MAX_TOKENS,
+        help=f"Max completion tokens (default: {DEFAULT_MAX_TOKENS})",
     )
     run_p.add_argument(
         "--timeout",
@@ -96,7 +106,25 @@ def _build_parser() -> argparse.ArgumentParser:
         "--chars-per-token",
         type=float,
         default=DEFAULT_CHARS_PER_TOKEN,
-        help="Calibration ratio for haystack sizing",
+        help=f"Calibration ratio for prose haystack sizing (default: {DEFAULT_CHARS_PER_TOKEN})",
+    )
+    run_p.add_argument(
+        "--code-chars-per-token",
+        type=float,
+        default=DEFAULT_CODE_CHARS_PER_TOKEN,
+        help=f"Calibration ratio for code_trace haystack sizing (default: {DEFAULT_CODE_CHARS_PER_TOKEN})",
+    )
+    run_p.add_argument(
+        "--warm-repeats",
+        type=int,
+        default=1,
+        help="Number of warm follow-up calls per cache_probe tier (default: 1)",
+    )
+    run_p.add_argument(
+        "--concurrency",
+        type=int,
+        default=1,
+        help="Concurrent workers for non-cache tasks (default: 1)",
     )
     run_p.add_argument(
         "--input-price", type=float, default=0.10, help="Input price per 1M tokens in USD"
@@ -171,6 +199,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
     cpt = validate_finite_float(
         args.chars_per_token, "--chars-per-token", min_value=1.0, max_value=12.0
     )
+    code_cpt = validate_finite_float(
+        args.code_chars_per_token, "--code-chars-per-token", min_value=1.0, max_value=12.0
+    )
+    warm_repeats = validate_int(args.warm_repeats, "--warm-repeats", min_value=1, max_value=20)
+    concurrency = validate_int(args.concurrency, "--concurrency", min_value=1, max_value=64)
     timeout = validate_finite_float(args.timeout, "--timeout", min_value=1.0, max_value=3600.0)
     if args.max_tokens < 16:
         raise ValidationError("--max-tokens must be >= 16.")
@@ -199,15 +232,24 @@ def _cmd_run(args: argparse.Namespace) -> int:
         depths=depths,
         seed=args.seed,
         chars_per_token=cpt,
+        code_chars_per_token=code_cpt,
+        warm_repeats=warm_repeats,
     )
 
     if args.dry_run:
-        total_est = sum(estimate_tokens(c.user_prompt, cpt) for c in cases)
+        total_est = sum(
+            estimate_tokens(c.system_prompt, code_cpt if c.task == "code_trace" else cpt)
+            + estimate_tokens(c.user_prompt, code_cpt if c.task == "code_trace" else cpt)
+            for c in cases
+        )
         print(
             f"Dry run: {len(cases)} probe cases generated (est. {total_est:,} total input tokens)."
         )
         for c in cases:
-            est = estimate_tokens(c.user_prompt, cpt)
+            case_cpt = code_cpt if c.task == "code_trace" else cpt
+            est = estimate_tokens(c.system_prompt, case_cpt) + estimate_tokens(
+                c.user_prompt, case_cpt
+            )
             print(
                 f"  - {c.case_id:<22} task={c.task:<13} target={format_token_count(c.target_tokens):<6} "
                 f"depth={int(round(c.depth_pct * 100)):>2}% pass={c.cache_pass:<6} est_tok={est:,}"
@@ -235,7 +277,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
     def _log_progress(idx: int, total: int, res: ProbeResult) -> None:
         tag = "PASS" if res.passed else ("ERR " if res.error is not None else "FAIL")
-        suffix = f" err={res.error[:120]}" if res.error else ""
+        if res.error:
+            suffix = f" err={res.error[:120]}"
+        elif res.metrics.reasoning_truncated:
+            suffix = " WARN=reasoning_truncated"
+        else:
+            suffix = ""
         print(
             f"[{idx:>2}/{total}] {tag} {res.case_id:<22} "
             f"tok={res.metrics.prompt_tokens:>9,} cached={res.metrics.cached_tokens:>9,} "
@@ -252,6 +299,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         pricing=pricing,
         reasoning_effort=effort,
         max_tokens=args.max_tokens,
+        concurrency=concurrency,
         record_cassette=args.record_cassette,
         replay_cassette=args.replay_cassette,
         on_result=_log_progress,
