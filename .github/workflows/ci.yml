@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv and Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: Lint and format check
+        run: |
+          uv run --no-sync ruff check src tests
+          uv run --no-sync ruff format --check src tests
+
+      - name: Run unit tests
+        run: uv run --no-sync pytest -v
+
+      - name: CLI smoke checks
+        run: |
+          uv run --no-sync ctxprobe run --lengths 64k --depths 0.50 --dry-run
+          uv run --no-sync ctxprobe run --model subq-savant-1.4 --tasks multihop,contradiction,code_trace,cache_probe --lengths 64k,256k,1m,2m --depths 0.50 --reasoning-effort low --max-tokens 1024 --replay-cassette benchmarks/subq-savant-1.4/cassette.jsonl --out-html "${{ runner.temp }}/ctxprobe-smoke.html"
+          uv run --no-sync ctxprobe compare benchmarks/subq-savant-1.4/report.json benchmarks/subq-savant-1.4/report.json --min-accuracy 0.85

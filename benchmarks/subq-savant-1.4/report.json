@@ -1,0 +1,842 @@
+{
+  "schema_version": "1.0",
+  "model": "subq-savant-1.4",
+  "base_url": "https://api.subq.ai/v1",
+  "reasoning_effort": "low",
+  "created_at": "2026-12-14T03:48:29+00:00",
+  "pricing": {
+    "input_per_1m": 0.1,
+    "cached_input_per_1m": 0.01,
+    "output_per_1m": 0.5
+  },
+  "summary": {
+    "total_cases": 20,
+    "passed_cases": 18,
+    "error_cases": 0,
+    "overall_accuracy": 0.9,
+    "mean_score": 0.9,
+    "mean_ttft_s": 19.9154,
+    "mean_output_tok_per_s": 149.9,
+    "mean_reasoning_tokens": 190.1,
+    "total_prompt_tokens": 17137950,
+    "total_cached_tokens": 1009024,
+    "total_completion_tokens": 4276,
+    "total_estimated_cost_usd": 1.6251,
+    "by_task": {
+      "multihop": {
+        "total": 4,
+        "passed": 2,
+        "accuracy": 0.5,
+        "mean_score": 0.5,
+        "mean_ttft_s": 14.9926,
+        "mean_reasoning_tokens": 733.5
+      },
+      "contradiction": {
+        "total": 4,
+        "passed": 4,
+        "accuracy": 1.0,
+        "mean_score": 1.0,
+        "mean_ttft_s": 21.9043,
+        "mean_reasoning_tokens": 78.2
+      },
+      "code_trace": {
+        "total": 4,
+        "passed": 4,
+        "accuracy": 1.0,
+        "mean_score": 1.0,
+        "mean_ttft_s": 30.6302,
+        "mean_reasoning_tokens": 59.2
+      },
+      "cache_probe": {
+        "total": 8,
+        "passed": 8,
+        "accuracy": 1.0,
+        "mean_score": 1.0,
+        "mean_ttft_s": 16.0249,
+        "mean_reasoning_tokens": 39.6
+      }
+    },
+    "by_length": {
+      "64K": {
+        "target_tokens": 64000,
+        "total": 5,
+        "passed": 5,
+        "accuracy": 1.0,
+        "mean_score": 1.0,
+        "mean_prompt_tokens": 66408,
+        "mean_ttft_s": 2.3233,
+        "mean_reasoning_tokens": 155.8,
+        "mean_cache_hit_ratio": 0.1998
+      },
+      "256K": {
+        "target_tokens": 256000,
+        "total": 5,
+        "passed": 5,
+        "accuracy": 1.0,
+        "mean_score": 1.0,
+        "mean_prompt_tokens": 264692,
+        "mean_ttft_s": 6.357,
+        "mean_reasoning_tokens": 85.4,
+        "mean_cache_hit_ratio": 0.0
+      },
+      "1M": {
+        "target_tokens": 1000000,
+        "total": 5,
+        "passed": 4,
+        "accuracy": 0.8,
+        "mean_score": 0.8,
+        "mean_prompt_tokens": 1032790,
+        "mean_ttft_s": 23.2834,
+        "mean_reasoning_tokens": 255.4,
+        "mean_cache_hit_ratio": 0.2
+      },
+      "2M": {
+        "target_tokens": 2000000,
+        "total": 5,
+        "passed": 4,
+        "accuracy": 0.8,
+        "mean_score": 0.8,
+        "mean_prompt_tokens": 2063700,
+        "mean_ttft_s": 47.6979,
+        "mean_reasoning_tokens": 263.6,
+        "mean_cache_hit_ratio": 0.0
+      }
+    },
+    "cache_pairs": [
+      {
+        "pair_id": "cache-64k",
+        "target_tokens": 64000,
+        "actual_prompt_tokens": 60963,
+        "warm_cached_tokens": 0,
+        "warm_cache_hit_ratio": 0.0,
+        "cold_ttft_s": 1.3023,
+        "warm_ttft_s": 5.462,
+        "ttft_speedup_x": 0.24,
+        "cold_cost_usd": 0.006119,
+        "warm_cost_usd": 0.006131,
+        "cost_saved_pct": -0.2,
+        "both_passed": true
+      },
+      {
+        "pair_id": "cache-256k",
+        "target_tokens": 256000,
+        "actual_prompt_tokens": 243077,
+        "warm_cached_tokens": 0,
+        "warm_cache_hit_ratio": 0.0,
+        "cold_ttft_s": 6.7249,
+        "warm_ttft_s": 5.7164,
+        "ttft_speedup_x": 1.18,
+        "cold_cost_usd": 0.024329,
+        "warm_cost_usd": 0.024328,
+        "cost_saved_pct": 0.0,
+        "both_passed": true
+      },
+      {
+        "pair_id": "cache-1m",
+        "target_tokens": 1000000,
+        "actual_prompt_tokens": 948013,
+        "warm_cached_tokens": 947968,
+        "warm_cache_hit_ratio": 1.0,
+        "cold_ttft_s": 27.7158,
+        "warm_ttft_s": 5.8797,
+        "ttft_speedup_x": 4.71,
+        "cold_cost_usd": 0.094824,
+        "warm_cost_usd": 0.009514,
+        "cost_saved_pct": 90.0,
+        "both_passed": true
+      },
+      {
+        "pair_id": "cache-2m",
+        "target_tokens": 2000000,
+        "actual_prompt_tokens": 1893711,
+        "warm_cached_tokens": 0,
+        "warm_cache_hit_ratio": 0.0,
+        "cold_ttft_s": 38.8511,
+        "warm_ttft_s": 36.5471,
+        "ttft_speedup_x": 1.06,
+        "cold_cost_usd": 0.18941,
+        "warm_cost_usd": 0.189399,
+        "cost_saved_pct": 0.0,
+        "both_passed": true
+      }
+    ]
+  },
+  "results": [
+    {
+      "case_id": "mh-64k-d50",
+      "task": "multihop",
+      "target_tokens": 64000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"final_code\":\"VAULT-DB54F12D\",\"hop_keys\":[\"ALPHA-578006\",\"BETA-D217A8\",\"GAMMA-A45D9E\"]}",
+      "expected": {
+        "final_code": "VAULT-DB54F12D",
+        "hop_keys": [
+          "ALPHA-578006",
+          "BETA-D217A8",
+          "GAMMA-A45D9E"
+        ]
+      },
+      "explanation": "Exact JSON match for final_code VAULT-DB54F12D.",
+      "metrics": {
+        "prompt_tokens": 61103,
+        "cached_tokens": 61056,
+        "completion_tokens": 641,
+        "reasoning_tokens": 598,
+        "ttft_s": 1.6056,
+        "total_latency_s": 10.9366,
+        "output_tok_per_s": 68.7,
+        "cache_hit_ratio": 0.9992,
+        "reasoning_ratio": 0.9329,
+        "estimated_cost_usd": 0.000936
+      },
+      "error": null,
+      "metadata": {
+        "hop_depths": [
+          0.2,
+          0.5,
+          0.85
+        ]
+      }
+    },
+    {
+      "case_id": "ct-64k-d50",
+      "task": "contradiction",
+      "target_tokens": 64000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"early_doc\": \"RFC-1901\", \"late_doc\": \"RFC-7684\", \"early_days\": 14, \"late_days\": 104}",
+      "expected": {
+        "early_doc": "RFC-1901",
+        "late_doc": "RFC-7684",
+        "early_days": 14,
+        "late_days": 104
+      },
+      "explanation": "Exact match for RFC-1901/RFC-7684 (14 vs 104 days).",
+      "metrics": {
+        "prompt_tokens": 60958,
+        "cached_tokens": 0,
+        "completion_tokens": 107,
+        "reasoning_tokens": 67,
+        "ttft_s": 1.4247,
+        "total_latency_s": 3.1872,
+        "output_tok_per_s": 60.7,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.6262,
+        "estimated_cost_usd": 0.006149
+      },
+      "error": null,
+      "metadata": {
+        "early_depth": 0.1,
+        "late_depth": 0.5
+      }
+    },
+    {
+      "case_id": "code-64k-d50",
+      "task": "code_trace",
+      "target_tokens": 64000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"effective_quota\": 151, \"override_file\": \"pkg/overrides/patch_37571.py\"}",
+      "expected": {
+        "effective_quota": 151,
+        "override_file": "pkg/overrides/patch_37571.py"
+      },
+      "explanation": "Exact trace: quota=151, file=pkg/overrides/patch_37571.py.",
+      "metrics": {
+        "prompt_tokens": 88054,
+        "cached_tokens": 0,
+        "completion_tokens": 57,
+        "reasoning_tokens": 29,
+        "ttft_s": 1.8217,
+        "total_latency_s": 2.0196,
+        "output_tok_per_s": 288.0,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.5088,
+        "estimated_cost_usd": 0.008834
+      },
+      "error": null,
+      "metadata": {
+        "override_depth": 0.5
+      }
+    },
+    {
+      "case_id": "cache-64k-cold",
+      "task": "cache_probe",
+      "target_tokens": 64000,
+      "depth_pct": 0.25,
+      "cache_pass": "cold",
+      "pair_id": "cache-64k",
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"passphrase\": \"CACHE-A-0B36D8\"}",
+      "expected": {
+        "passphrase": "CACHE-A-0B36D8"
+      },
+      "explanation": "Exact JSON match for passphrase CACHE-A-0B36D8.",
+      "metrics": {
+        "prompt_tokens": 60964,
+        "cached_tokens": 0,
+        "completion_tokens": 46,
+        "reasoning_tokens": 29,
+        "ttft_s": 1.3023,
+        "total_latency_s": 2.6462,
+        "output_tok_per_s": 34.2,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.6304,
+        "estimated_cost_usd": 0.006119
+      },
+      "error": null,
+      "metadata": {
+        "shared_prefix_sha256": "cb7a10091d95f0e4"
+      }
+    },
+    {
+      "case_id": "cache-64k-warm",
+      "task": "cache_probe",
+      "target_tokens": 64000,
+      "depth_pct": 0.75,
+      "cache_pass": "warm",
+      "pair_id": "cache-64k",
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"passphrase\": \"CACHE-B-F853FA\"}",
+      "expected": {
+        "passphrase": "CACHE-B-F853FA"
+      },
+      "explanation": "Exact JSON match for passphrase CACHE-B-F853FA.",
+      "metrics": {
+        "prompt_tokens": 60963,
+        "cached_tokens": 0,
+        "completion_tokens": 70,
+        "reasoning_tokens": 56,
+        "ttft_s": 5.462,
+        "total_latency_s": 6.3718,
+        "output_tok_per_s": 76.9,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.8,
+        "estimated_cost_usd": 0.006131
+      },
+      "error": null,
+      "metadata": {
+        "shared_prefix_sha256": "cb7a10091d95f0e4"
+      }
+    },
+    {
+      "case_id": "mh-256k-d50",
+      "task": "multihop",
+      "target_tokens": 256000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"final_code\":\"VAULT-42948045\",\"hop_keys\":[\"ALPHA-CBEF61\",\"BETA-4F2B9C\",\"GAMMA-8116C7\"]}",
+      "expected": {
+        "final_code": "VAULT-42948045",
+        "hop_keys": [
+          "ALPHA-CBEF61",
+          "BETA-4F2B9C",
+          "GAMMA-8116C7"
+        ]
+      },
+      "explanation": "Exact JSON match for final_code VAULT-42948045.",
+      "metrics": {
+        "prompt_tokens": 243093,
+        "cached_tokens": 0,
+        "completion_tokens": 333,
+        "reasoning_tokens": 288,
+        "ttft_s": 7.2511,
+        "total_latency_s": 10.9201,
+        "output_tok_per_s": 90.8,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.8649,
+        "estimated_cost_usd": 0.024476
+      },
+      "error": null,
+      "metadata": {
+        "hop_depths": [
+          0.2,
+          0.5,
+          0.85
+        ]
+      }
+    },
+    {
+      "case_id": "ct-256k-d50",
+      "task": "contradiction",
+      "target_tokens": 256000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"early_doc\": \"RFC-3654\", \"late_doc\": \"RFC-8167\", \"early_days\": 45, \"late_days\": 165}",
+      "expected": {
+        "early_doc": "RFC-3654",
+        "late_doc": "RFC-8167",
+        "early_days": 45,
+        "late_days": 165
+      },
+      "explanation": "Exact match for RFC-3654/RFC-8167 (45 vs 165 days).",
+      "metrics": {
+        "prompt_tokens": 242921,
+        "cached_tokens": 0,
+        "completion_tokens": 65,
+        "reasoning_tokens": 25,
+        "ttft_s": 5.5994,
+        "total_latency_s": 6.1116,
+        "output_tok_per_s": 126.9,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.3846,
+        "estimated_cost_usd": 0.024325
+      },
+      "error": null,
+      "metadata": {
+        "early_depth": 0.1,
+        "late_depth": 0.5
+      }
+    },
+    {
+      "case_id": "code-256k-d50",
+      "task": "code_trace",
+      "target_tokens": 256000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"effective_quota\": 129, \"override_file\": \"pkg/overrides/patch_e41de.py\"}",
+      "expected": {
+        "effective_quota": 129,
+        "override_file": "pkg/overrides/patch_e41de.py"
+      },
+      "explanation": "Exact trace: quota=129, file=pkg/overrides/patch_e41de.py.",
+      "metrics": {
+        "prompt_tokens": 351289,
+        "cached_tokens": 0,
+        "completion_tokens": 88,
+        "reasoning_tokens": 60,
+        "ttft_s": 6.493,
+        "total_latency_s": 7.004,
+        "output_tok_per_s": 172.2,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.6818,
+        "estimated_cost_usd": 0.035173
+      },
+      "error": null,
+      "metadata": {
+        "override_depth": 0.5
+      }
+    },
+    {
+      "case_id": "cache-256k-cold",
+      "task": "cache_probe",
+      "target_tokens": 256000,
+      "depth_pct": 0.25,
+      "cache_pass": "cold",
+      "pair_id": "cache-256k",
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"passphrase\": \"CACHE-A-9736BD\"}",
+      "expected": {
+        "passphrase": "CACHE-A-9736BD"
+      },
+      "explanation": "Exact JSON match for passphrase CACHE-A-9736BD.",
+      "metrics": {
+        "prompt_tokens": 243078,
+        "cached_tokens": 0,
+        "completion_tokens": 43,
+        "reasoning_tokens": 28,
+        "ttft_s": 6.7249,
+        "total_latency_s": 6.9372,
+        "output_tok_per_s": 202.5,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.6512,
+        "estimated_cost_usd": 0.024329
+      },
+      "error": null,
+      "metadata": {
+        "shared_prefix_sha256": "abac9f615de2d056"
+      }
+    },
+    {
+      "case_id": "cache-256k-warm",
+      "task": "cache_probe",
+      "target_tokens": 256000,
+      "depth_pct": 0.75,
+      "cache_pass": "warm",
+      "pair_id": "cache-256k",
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"passphrase\": \"CACHE-B-92117F\"}",
+      "expected": {
+        "passphrase": "CACHE-B-92117F"
+      },
+      "explanation": "Exact JSON match for passphrase CACHE-B-92117F.",
+      "metrics": {
+        "prompt_tokens": 243077,
+        "cached_tokens": 0,
+        "completion_tokens": 41,
+        "reasoning_tokens": 26,
+        "ttft_s": 5.7164,
+        "total_latency_s": 7.8277,
+        "output_tok_per_s": 19.4,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.6341,
+        "estimated_cost_usd": 0.024328
+      },
+      "error": null,
+      "metadata": {
+        "shared_prefix_sha256": "abac9f615de2d056"
+      }
+    },
+    {
+      "case_id": "mh-1m-d50",
+      "task": "multihop",
+      "target_tokens": 1000000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": false,
+      "score": 0.0,
+      "prediction": "",
+      "expected": {
+        "final_code": "VAULT-96634AEC",
+        "hop_keys": [
+          "ALPHA-6E136B",
+          "BETA-ED4551",
+          "GAMMA-EE226E"
+        ]
+      },
+      "explanation": "Expected final_code VAULT-96634AEC, got ''.",
+      "metrics": {
+        "prompt_tokens": 948153,
+        "cached_tokens": 0,
+        "completion_tokens": 1024,
+        "reasoning_tokens": 1024,
+        "ttft_s": 19.0451,
+        "total_latency_s": 26.9147,
+        "output_tok_per_s": 130.1,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 1.0,
+        "estimated_cost_usd": 0.095327
+      },
+      "error": null,
+      "metadata": {
+        "hop_depths": [
+          0.2,
+          0.5,
+          0.85
+        ]
+      }
+    },
+    {
+      "case_id": "ct-1m-d50",
+      "task": "contradiction",
+      "target_tokens": 1000000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"early_doc\": \"RFC-2761\", \"late_doc\": \"RFC-7500\", \"early_days\": 14, \"late_days\": 134}",
+      "expected": {
+        "early_doc": "RFC-2761",
+        "late_doc": "RFC-7500",
+        "early_days": 14,
+        "late_days": 134
+      },
+      "explanation": "Exact match for RFC-2761/RFC-7500 (14 vs 134 days).",
+      "metrics": {
+        "prompt_tokens": 948432,
+        "cached_tokens": 0,
+        "completion_tokens": 140,
+        "reasoning_tokens": 100,
+        "ttft_s": 34.4022,
+        "total_latency_s": 36.005,
+        "output_tok_per_s": 87.3,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.7143,
+        "estimated_cost_usd": 0.094913
+      },
+      "error": null,
+      "metadata": {
+        "early_depth": 0.1,
+        "late_depth": 0.5
+      }
+    },
+    {
+      "case_id": "code-1m-d50",
+      "task": "code_trace",
+      "target_tokens": 1000000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"effective_quota\": 81, \"override_file\": \"pkg/overrides/patch_f23fb.py\"}",
+      "expected": {
+        "effective_quota": 81,
+        "override_file": "pkg/overrides/patch_f23fb.py"
+      },
+      "explanation": "Exact trace: quota=81, file=pkg/overrides/patch_f23fb.py.",
+      "metrics": {
+        "prompt_tokens": 1371339,
+        "cached_tokens": 0,
+        "completion_tokens": 107,
+        "reasoning_tokens": 79,
+        "ttft_s": 29.3741,
+        "total_latency_s": 30.3184,
+        "output_tok_per_s": 113.3,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.7383,
+        "estimated_cost_usd": 0.137187
+      },
+      "error": null,
+      "metadata": {
+        "override_depth": 0.5
+      }
+    },
+    {
+      "case_id": "cache-1m-cold",
+      "task": "cache_probe",
+      "target_tokens": 1000000,
+      "depth_pct": 0.25,
+      "cache_pass": "cold",
+      "pair_id": "cache-1m",
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"passphrase\": \"CACHE-A-2B0EF8\"}",
+      "expected": {
+        "passphrase": "CACHE-A-2B0EF8"
+      },
+      "explanation": "Exact JSON match for passphrase CACHE-A-2B0EF8.",
+      "metrics": {
+        "prompt_tokens": 948014,
+        "cached_tokens": 0,
+        "completion_tokens": 46,
+        "reasoning_tokens": 29,
+        "ttft_s": 27.7158,
+        "total_latency_s": 27.7945,
+        "output_tok_per_s": 584.5,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.6304,
+        "estimated_cost_usd": 0.094824
+      },
+      "error": null,
+      "metadata": {
+        "shared_prefix_sha256": "53ca7d83f3dc2054"
+      }
+    },
+    {
+      "case_id": "cache-1m-warm",
+      "task": "cache_probe",
+      "target_tokens": 1000000,
+      "depth_pct": 0.75,
+      "cache_pass": "warm",
+      "pair_id": "cache-1m",
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"passphrase\":\"CACHE-B-B0F86A\"}",
+      "expected": {
+        "passphrase": "CACHE-B-B0F86A"
+      },
+      "explanation": "Exact JSON match for passphrase CACHE-B-B0F86A.",
+      "metrics": {
+        "prompt_tokens": 948013,
+        "cached_tokens": 947968,
+        "completion_tokens": 60,
+        "reasoning_tokens": 45,
+        "ttft_s": 5.8797,
+        "total_latency_s": 6.4183,
+        "output_tok_per_s": 111.4,
+        "cache_hit_ratio": 1.0,
+        "reasoning_ratio": 0.75,
+        "estimated_cost_usd": 0.009514
+      },
+      "error": null,
+      "metadata": {
+        "shared_prefix_sha256": "53ca7d83f3dc2054"
+      }
+    },
+    {
+      "case_id": "mh-2m-d50",
+      "task": "multihop",
+      "target_tokens": 2000000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": false,
+      "score": 0.0,
+      "prediction": "",
+      "expected": {
+        "final_code": "VAULT-028E77AA",
+        "hop_keys": [
+          "ALPHA-F3BC44",
+          "BETA-F4EBB3",
+          "GAMMA-B76F39"
+        ]
+      },
+      "explanation": "Expected final_code VAULT-028E77AA, got ''.",
+      "metrics": {
+        "prompt_tokens": 1894673,
+        "cached_tokens": 0,
+        "completion_tokens": 1024,
+        "reasoning_tokens": 1024,
+        "ttft_s": 32.0686,
+        "total_latency_s": 40.0942,
+        "output_tok_per_s": 127.6,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 1.0,
+        "estimated_cost_usd": 0.189979
+      },
+      "error": null,
+      "metadata": {
+        "hop_depths": [
+          0.2,
+          0.5,
+          0.85
+        ]
+      }
+    },
+    {
+      "case_id": "ct-2m-d50",
+      "task": "contradiction",
+      "target_tokens": 2000000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"early_doc\":\"RFC-1510\",\"late_doc\":\"RFC-6631\",\"early_days\":45,\"late_days\":135}",
+      "expected": {
+        "early_doc": "RFC-1510",
+        "late_doc": "RFC-6631",
+        "early_days": 45,
+        "late_days": 135
+      },
+      "explanation": "Exact match for RFC-1510/RFC-6631 (45 vs 135 days).",
+      "metrics": {
+        "prompt_tokens": 1894148,
+        "cached_tokens": 0,
+        "completion_tokens": 154,
+        "reasoning_tokens": 121,
+        "ttft_s": 46.1907,
+        "total_latency_s": 47.1142,
+        "output_tok_per_s": 166.8,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.7857,
+        "estimated_cost_usd": 0.189492
+      },
+      "error": null,
+      "metadata": {
+        "early_depth": 0.1,
+        "late_depth": 0.5
+      }
+    },
+    {
+      "case_id": "code-2m-d50",
+      "task": "code_trace",
+      "target_tokens": 2000000,
+      "depth_pct": 0.5,
+      "cache_pass": "single",
+      "pair_id": null,
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"effective_quota\": 47, \"override_file\": \"pkg/overrides/patch_42b74.py\"}",
+      "expected": {
+        "effective_quota": 47,
+        "override_file": "pkg/overrides/patch_42b74.py"
+      },
+      "explanation": "Exact trace: quota=47, file=pkg/overrides/patch_42b74.py.",
+      "metrics": {
+        "prompt_tokens": 2742255,
+        "cached_tokens": 0,
+        "completion_tokens": 98,
+        "reasoning_tokens": 69,
+        "ttft_s": 84.8319,
+        "total_latency_s": 86.0736,
+        "output_tok_per_s": 78.9,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.7041,
+        "estimated_cost_usd": 0.274275
+      },
+      "error": null,
+      "metadata": {
+        "override_depth": 0.5
+      }
+    },
+    {
+      "case_id": "cache-2m-cold",
+      "task": "cache_probe",
+      "target_tokens": 2000000,
+      "depth_pct": 0.25,
+      "cache_pass": "cold",
+      "pair_id": "cache-2m",
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"passphrase\":\"CACHE-A-46072F\"}",
+      "expected": {
+        "passphrase": "CACHE-A-46072F"
+      },
+      "explanation": "Exact JSON match for passphrase CACHE-A-46072F.",
+      "metrics": {
+        "prompt_tokens": 1893712,
+        "cached_tokens": 0,
+        "completion_tokens": 77,
+        "reasoning_tokens": 63,
+        "ttft_s": 38.8511,
+        "total_latency_s": 39.0708,
+        "output_tok_per_s": 350.5,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.8182,
+        "estimated_cost_usd": 0.18941
+      },
+      "error": null,
+      "metadata": {
+        "shared_prefix_sha256": "ed17e4e157335cd5"
+      }
+    },
+    {
+      "case_id": "cache-2m-warm",
+      "task": "cache_probe",
+      "target_tokens": 2000000,
+      "depth_pct": 0.75,
+      "cache_pass": "warm",
+      "pair_id": "cache-2m",
+      "passed": true,
+      "score": 1.0,
+      "prediction": "{\"passphrase\":\"CACHE-B-78C524\"}",
+      "expected": {
+        "passphrase": "CACHE-B-78C524"
+      },
+      "explanation": "Exact JSON match for passphrase CACHE-B-78C524.",
+      "metrics": {
+        "prompt_tokens": 1893711,
+        "cached_tokens": 0,
+        "completion_tokens": 55,
+        "reasoning_tokens": 41,
+        "ttft_s": 36.5471,
+        "total_latency_s": 37.0641,
+        "output_tok_per_s": 106.4,
+        "cache_hit_ratio": 0.0,
+        "reasoning_ratio": 0.7455,
+        "estimated_cost_usd": 0.189399
+      },
+      "error": null,
+      "metadata": {
+        "shared_prefix_sha256": "ed17e4e157335cd5"
+      }
+    }
+  ]
+}

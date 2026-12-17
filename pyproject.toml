@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ctxprobe"
+version = "0.1.0"
+description = "Zero-dependency ultra-long-context (64K to 4M tokens) LLM evaluation, degradation profiler, and implicit prefix-cache benchmark CLI."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [
+    { name = "Arman" }
+]
+keywords = [
+    "llm",
+    "long-context",
+    "benchmark",
+    "evaluation",
+    "context-rot",
+    "prefix-cache",
+    "subq-savant",
+    "needle-in-a-haystack",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6.0",
+]
+
+[project.scripts]
+ctxprobe = "ctxprobe.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/arman1o1/ctxprobe"
+Repository = "https://github.com/arman1o1/ctxprobe"
+Issues = "https://github.com/arman1o1/ctxprobe/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
